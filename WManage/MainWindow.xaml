@@ -2,10 +2,13 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:WManage"
-        Title="微信会话助手" Width="1200" Height="760" MinWidth="900" MinHeight="600"
+        Title="微信会话助手" Width="1200" Height="760" MinWidth="940" MinHeight="650" FontFamily="Microsoft YaHei UI" FontSize="13"
         WindowStartupLocation="CenterScreen" Background="#F5F7FA">
     <Window.Resources>
         <Style TargetType="Button">
+            <Setter Property="Background" Value="#F1F6F5" />
+            <Setter Property="BorderBrush" Value="#CEDCD8" />
+            <Setter Property="Foreground" Value="#17473B" />
             <Setter Property="Padding" Value="12,7" />
             <Setter Property="Margin" Value="0,0,8,8" />
         </Style>
@@ -20,57 +23,241 @@
         <StackPanel DockPanel.Dock="Top">
             <TextBlock Text="微信会话助手" FontSize="24" FontWeight="SemiBold" />
             <TextBlock Margin="0,5,0,12" Foreground="#526173"
-                       Text="先登录并打开微信窗口，再进入目标群和成员列表。刷新窗口及可见控件后，筛选并加入候选名单。" />
+                       Text="选择微信窗口，读取会话。首次为每个群选定起始成员，以后按保存的位置继续。" />
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                <TextBlock Text="当前名单" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <ComboBox x:Name="Groups" Width="250" Height="32" DisplayMemberPath="Title" SelectionChanged="GroupChanged"/>
+                <TextBox x:Name="NewTitle" Width="190" Padding="6" Margin="16,0,8,0" ToolTip="例如 工作号 / 读书群" MaxLength="100"/>
+                <Button x:Name="CreateButton" Content="新建名单" Click="CreateGroup" Margin="0"/>
+                <TextBlock x:Name="SaveState" Foreground="#14735D" VerticalAlignment="Center" Margin="16,0,0,0"/>
+            </StackPanel>
             <StackPanel Orientation="Horizontal">
-                <Button Content="扫描微信窗口" Click="ScanWindows_Click" />
+                <Button x:Name="ScanButton" Content="扫描微信窗口" Click="ScanWindows_Click" />
                 <ComboBox x:Name="WindowSelector" Width="340" Height="32" Margin="0,0,8,8"
                           DisplayMemberPath="Display" SelectionChanged="WindowSelector_SelectionChanged" />
-                <Button Content="刷新可见控件" Click="RefreshTree_Click" />
+                <Button x:Name="RefreshButton" Content="刷新可见控件" Click="RefreshTree_Click" />
+                <Button x:Name="ShowButton" Content="显示微信" Click="ShowWechat"/>
+                <Button x:Name="StopButton" Content="停止任务" Click="StopRun" IsEnabled="False"/>
             </StackPanel>
         </StackPanel>
         <Border DockPanel.Dock="Bottom" Background="#E9EEF4" Padding="10" Margin="0,10,0,0">
             <TextBlock x:Name="StatusText" Text="准备就绪。" />
         </Border>
-        <Grid>
+        <Grid x:Name="WorkArea">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="0.82*" />
                 <ColumnDefinition Width="12" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
             <Border Grid.Column="0" Background="White" Padding="12" BorderBrush="#DCE3EC" BorderThickness="1">
+                <TabControl x:Name="Sources" BorderThickness="0" Padding="0,12,0,0">
+                <TabItem Header="群任务">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Top">
+                            <TextBlock Text="选择群聊" FontSize="17" FontWeight="SemiBold"/>
+                            <TextBlock Text="可多选会话。账号标识用于区分不同账号的进度。" Margin="0,4,0,6"/>
+                            <DockPanel Margin="0,0,0,6">
+                                <TextBlock Text="账号标识" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <TextBox x:Name="AccountKey" Padding="4"/>
+                            </DockPanel>
+                            <ListBox x:Name="Choices" Height="76" SelectionMode="Multiple"/>
+                            <WrapPanel Margin="0,6,0,0">
+                                <Button Content="滚动查找会话" Click="ScanChats"/>
+                                <Button Content="加入所选群" Click="QueueChats"/>
+                                <Button Content="读取群成员" Click="ReadGroup"/>
+                                <Button Content="预检所选群" Click="CheckGroups" ToolTip="按上方多选会话逐群读取并核对位置，不发送申请，不保存进度。"/>
+                            </WrapPanel>
+                        </StackPanel>
+                        <StackPanel DockPanel.Dock="Bottom">
+                            <WrapPanel>
+                                <Button x:Name="ReviewButton" Content="核对上次申请结果" Click="ReviewResult" Visibility="Collapsed"/>
+                                <Button Content="查看当前资料卡" Click="InspectPending" Visibility="{Binding Visibility, ElementName=ReviewButton}" ToolTip="仅打开当前序号的资料卡，不会点击添加或更改进度。"/>
+                            </WrapPanel>
+                            <TextBlock Text="只按序号续跑，换位后仍处理当前位置。预览只定位，运行会跳过好友和已申请成员。按 Esc 停止。" TextWrapping="Wrap" Foreground="#526173" Margin="0,8"/>
+                            <WrapPanel>
+                                <Button Content="预览下一位" Click="PreviewNext"/>
+                                <Button Content="仅处理下一位（会发送）" Click="RunOne" ToolTip="只处理当前任务的一位成员。已是好友或已申请也会停下。"/>
+                                <Button Content="运行并发送好友申请" Click="RunGroups" Background="#08795F" Foreground="White"/>
+                            </WrapPanel>
+                        </StackPanel>
+                        <ListBox x:Name="Plans" SelectionChanged="PlanChanged" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel Margin="2,4">
+                                        <CheckBox IsChecked="{Binding Selected, Mode=TwoWay}" Click="SaveSelection" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Chat}" FontWeight="SemiBold"/>
+                                            <TextBlock Text="{Binding Progress}" Foreground="#526173"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </DockPanel>
+                </TabItem>
+                <TabItem Header="批量导入">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Top">
+                            <TextBlock Text="粘贴群成员" FontSize="17" FontWeight="SemiBold"/>
+                            <TextBlock Margin="0,8,0,12" Foreground="#536679" Text="每行一个昵称。也可从 Excel 复制昵称、地区、备注三列，不含表头。后两列可留空。"/>
+                        </StackPanel>
+                        <StackPanel DockPanel.Dock="Bottom">
+                            <CheckBox x:Name="SkipDuplicates" IsChecked="True" Margin="0,12" Content="跳过昵称、地区和备注完全相同的行"/>
+                            <TextBlock Text="同名成员可用备注区分。导入后名单自动保存在本机。" Foreground="#536679" Margin="0,0,0,12"/>
+                            <Button Content="导入当前名单" Background="#08795F" Foreground="White" Click="ImportMembers"/>
+                        </StackPanel>
+                        <TextBox x:Name="PasteRows" AcceptsReturn="True" AcceptsTab="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Padding="8"/>
+                    </DockPanel>
+                </TabItem>
+                <TabItem Header="  会话与群成员  ">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Top">
+                            <TextBlock x:Name="ViewHint" Text="扫描并选择微信窗口，再点击刷新可见控件。" Foreground="#536679" Margin="0,0,0,10"/>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="打开会话" Click="OpenChat" />
+                                <TextBlock x:Name="ChatCount" Text="可见会话" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <ListBox x:Name="Chats" Height="100" DisplayMemberPath="Name"/>
+                            <DockPanel Margin="0,10,0,8">
+                                <TextBlock x:Name="MemberCount" Text="可见群成员" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <TextBox x:Name="MemberSearch" Padding="5" ToolTip="筛选成员昵称" TextChanged="SearchVisible"/>
+                            </DockPanel>
+                        </StackPanel>
+                        <WrapPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                            <Button Content="全选当前结果" Click="SelectVisible"/>
+                            <Button Content="加入名单" Click="AddVisible"/>
+                            <Button Content="关联成员" Click="LinkVisible"/>
+                        </WrapPanel>
+                        <ListBox x:Name="VisibleMembers" DisplayMemberPath="Name" SelectionMode="Extended"/>
+                    </DockPanel>
+                </TabItem>
+                <TabItem Header="  控件树  ">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Top">
                         <TextBlock Text="微信可见控件" FontWeight="SemiBold" FontSize="17" />
                         <TextBlock Text="选择列表中的条目，再尝试展开或打开。显示内容取决于微信提供的无障碍信息。" Foreground="#657487" Margin="0,6,0,10" />
-                        <StackPanel Orientation="Horizontal">
+                        <WrapPanel>
                             <Button Content="展开选中项" Click="Expand_Click" />
                             <Button Content="打开选中项" Click="OpenNode_Click" />
                             <Button Content="加入候选" Click="AddSelected_Click" />
-                        </StackPanel>
+                            <Button Content="关联选中控件" Click="RebindTree_Click" />
+                        </WrapPanel>
                         <DockPanel Margin="0,0,0,8">
-                            <Button DockPanel.Dock="Right" Content="筛选可见条目" Click="Filter_Click" Margin="8,0,0,0" />
+                            <Button DockPanel.Dock="Right" Content="筛选" Click="Filter_Click" Margin="8,0,0,0" />
+                            <CheckBox DockPanel.Dock="Right" x:Name="ScopeOnly" Content="仅选中分支" VerticalAlignment="Center" Margin="8,0,0,0"/>
                             <TextBox x:Name="FilterText" Padding="6" VerticalContentAlignment="Center" ToolTip="输入姓名或关键词" />
                         </DockPanel>
-                        <TextBlock Text="匹配结果" FontWeight="SemiBold" Margin="0,0,0,4" />
-                        <ListBox x:Name="MatchList" Height="120" DisplayMemberPath="Display" />
-                        <Button Content="加入选中匹配项" HorizontalAlignment="Left" Margin="0,8,0,8" Click="AddMatch_Click" />
+                        <TextBlock Text="匹配结果（可多选，留空关键词显示全部）" FontWeight="SemiBold" Margin="0,0,0,4" />
+                        <ListBox x:Name="MatchList" Height="96" DisplayMemberPath="Display" SelectionMode="Extended"/>
+                        <WrapPanel Margin="0,8,0,8">
+                            <Button Content="加入选中匹配项" Click="AddMatch_Click" />
+                            <Button Content="关联选中匹配项" Click="RebindMatch_Click" />
+                        </WrapPanel>
                         <TextBlock Text="控件树" FontWeight="SemiBold" Margin="0,0,0,4" />
                     </StackPanel>
                     <TreeView x:Name="ControlTree" />
                 </DockPanel>
+                </TabItem>
+                </TabControl>
             </Border>
             <Border Grid.Column="2" Background="White" Padding="12" BorderBrush="#DCE3EC" BorderThickness="1">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding SelectedIndex, ElementName=Sources}" Value="0">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Top">
-                        <TextBlock Text="候选名单" FontWeight="SemiBold" FontSize="17" />
-                        <TextBlock Text="打开候选人的资料后，在微信中自行完成添加；名单仅保存在本次运行中。" Foreground="#657487" Margin="0,6,0,10" />
-                        <StackPanel Orientation="Horizontal">
-                            <Button Content="打开选中候选" Click="OpenCandidate_Click" />
+                        <TextBlock x:Name="Summary" FontWeight="SemiBold" FontSize="16" />
+                        <TextBlock Text="此处仅记录手动处理状态，群任务进度在左侧单独保存。" Foreground="#657487" Margin="0,6,0,10" />
+                        <WrapPanel Margin="0,0,0,10">
+                            <TextBlock Text="昵称或备注" VerticalAlignment="Center"/>
+                            <TextBox x:Name="Keyword" Width="110" Padding="5" Margin="6,0,10,0" TextChanged="FilterMembers"/>
+                            <TextBlock Text="地区" VerticalAlignment="Center"/>
+                            <TextBox x:Name="Region" Width="75" Padding="5" Margin="6,0,10,0" TextChanged="FilterMembers"/>
+                            <ComboBox x:Name="ProgressFilter" SelectedIndex="0" Width="92" SelectionChanged="FilterMembers">
+                                <ComboBoxItem Content="全部状态"/><ComboBoxItem Content="待处理"/><ComboBoxItem Content="已处理"/>
+                            </ComboBox>
+                        </WrapPanel>
+                        <WrapPanel>
+                            <Button Content="打开已关联项" Click="OpenCandidate_Click" />
                             <Button Content="标记已处理" Click="MarkDone_Click" />
+                            <Button Content="恢复待处理" Click="RestorePending"/>
                             <Button Content="移除" Click="RemoveCandidate_Click" />
-                        </StackPanel>
+                        </WrapPanel>
+                        <TextBlock Text="刷新后，选择候选项及左侧同名条目，再点击对应的关联按钮；同名人员请自行核对。" Foreground="#657487" Margin="0,0,0,8" />
                     </StackPanel>
-                    <ListBox x:Name="CandidateList" DisplayMemberPath="Display" />
+                    <DataGrid x:Name="CandidateList" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column" RowHeight="36" ColumnHeaderHeight="34" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#EDF1F5" Background="White" BorderBrush="#DBE3EA" SelectionMode="Extended">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="昵称" Binding="{Binding Name}" Width="1.4*"/>
+                            <DataGridTextColumn Header="地区" Binding="{Binding Region}" Width="*"/>
+                            <DataGridTextColumn Header="备注" Binding="{Binding Note}" Width="1.3*"/>
+                            <DataGridTextColumn Header="进度" Binding="{Binding Status}" Width="70"/>
+                            <DataGridTextColumn Header="微信控件" Binding="{Binding Link}" Width="76"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </Border>
+            <Border Grid.Column="2" Background="White" Padding="18" BorderBrush="#DCE3EC" BorderThickness="1">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding SelectedIndex, ElementName=Sources}" Value="0">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top">
+                        <Border Background="#EFF8F5" Padding="12" Margin="0,0,0,14">
+                            <StackPanel>
+                                <DockPanel>
+                                    <TextBlock Text="每日申请限额" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="QuotaStatus" Text="请选择账号" Foreground="#08795F" TextAlignment="Right" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <WrapPanel Margin="0,9,0,0">
+                                    <TextBox x:Name="DailyLimit" Width="72" Padding="6" MaxLength="9" VerticalContentAlignment="Center"/>
+                                    <TextBlock Text="次 / 天" Margin="6,0,14,0" VerticalAlignment="Center"/>
+                                    <Button Content="保存限额" Click="SaveQuota" Margin="0"/>
+                                </WrapPanel>
+                                <TextBlock Margin="0,7,0,0" Foreground="#526173" Text="本账号所有群共用。跳过好友和已申请成员不计数，0 表示暂停发送。"/>
+                                <WrapPanel Margin="0,8,0,0">
+                                    <TextBlock Text="每天" VerticalAlignment="Center"/>
+                                    <TextBox x:Name="RunTime" Width="60" Padding="5" Margin="6,0,8,0" Text="09:00" MaxLength="5" VerticalContentAlignment="Center"/>
+                                    <Button x:Name="ScheduleButton" Content="启用定时发送" Click="ToggleSchedule" Margin="0" ToolTip="助手保持运行、微信已登录且电脑未锁屏时，按本机时间运行当前勾选的群。"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="ScheduleStatus" Foreground="#526173" Margin="0,5,0,0" Text="定时未启用。关闭助手会取消定时。"/>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock x:Name="StartTitle" Text="选择起始成员" FontSize="18" FontWeight="SemiBold"/>
+                        <TextBlock x:Name="StartHint" Margin="0,8,0,14" Foreground="#526173"
+                                   Text="在微信展开群信息后刷新，或从左侧选中一项群任务，点击“读取群成员”。"/>
+                    </StackPanel>
+                    <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+                        <TextBlock x:Name="StartProgress" Foreground="#17624D" Margin="0,0,0,8"/>
+                        <Button x:Name="SaveStart" Content="加入群任务并设为起点" Click="SetStart" IsEnabled="False"
+                                Background="#08795F" Foreground="White" Margin="0" Padding="10,10"/>
+                    </StackPanel>
+                    <ListBox x:Name="Starts" SelectionChanged="StartChanged" BorderThickness="0"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Width="113" Margin="3,8">
+                                    <Image Source="{Binding Avatar}" Width="50" Height="50" Margin="0,0,0,6"/>
+                                    <TextBlock Text="{Binding Label}" TextAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
                 </DockPanel>
             </Border>
         </Grid>
